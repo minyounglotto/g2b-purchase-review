@@ -536,11 +536,12 @@ def dday_card(days: int | None, title: str, org: str, meta: str, budget: str, ur
         f'<div class="dd-right"><div class="dd-budget">{esc(budget)}</div>{link}</div></div>')
 
 
-def market_tiles(size: str, share: float, rank: str, band: str, band_sub: str, new_n: int, estimated: bool = False):
+def market_tiles(size: str, share: float, rank: str, band: str, band_sub: str, new_n: int, estimated: bool = False,
+                 period: str = "1년"):
     w = max(2.0, min(100.0, share * 100 * 4))   # 25%를 가득 찬 막대로
     est = '<span class="est">추정</span>' if estimated else ""
     _md(f'<div class="ss mk">'
-        f'<div class="ss-t"><div class="l">시장 규모 (1년){est}</div><div class="v">{esc(size)}</div></div>'
+        f'<div class="ss-t"><div class="l">시장 규모 ({esc(period)}){est}</div><div class="v">{esc(size)}</div></div>'
         f'<div class="ss-t blue"><div class="l">우리 점유율{est}</div><div class="v">{share:.1%}</div>'
         f'<div class="mk-bar"><div style="width:{w:.0f}%"></div></div><div class="mk-s">{esc(rank)}</div></div>'
         f'<div class="ss-t"><div class="l">많이 팔리는 가격대</div><div class="v sm">{esc(band)}</div><div class="mk-s gray">{esc(band_sub)}</div></div>'
