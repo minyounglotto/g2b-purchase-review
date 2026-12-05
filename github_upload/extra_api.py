@@ -99,7 +99,14 @@ def suggest_names(key: str, word: str, limit: int = 12) -> list[dict]:
         if k not in seen:
             seen.add(k)
             uniq.append(o)
-    rank = lambda o: (o["이름"] != word, not o["이름"].startswith(word), o["구분"] != "품명", len(o["이름"]))
+    # '융복합기둥'처럼 앞의 '융복합'에 걸려 엉뚱하게 잡힌 이름은 뺀다 (예: 복합기 → 융복합기둥)
+    if not word.startswith("융"):
+        uniq = [o for o in uniq if word in o["이름"].removeprefix("융복합")]
+
+    def rank(o):
+        n = o["이름"]
+        tier = (0 if n == word else 1 if n.endswith(word) else 2 if n.startswith(word) else 3)
+        return (tier, n.startswith("융복합"), o["구분"] != "품명", len(n))
     return sorted(uniq, key=rank)[:limit]
 
 
