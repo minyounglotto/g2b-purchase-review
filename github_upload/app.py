@@ -55,25 +55,18 @@ for k, v in {"cases": None, "model": None, "period": "", "alts": None, "alt_info
              "role": None, "page": "물품 찾기", "qv": {}, "search_no": 0, "picked": None}.items():
     ss.setdefault(k, v)
 
-# ---------------- 사이드바 ----------------
-with st.sidebar:
-    st.header("설정")
-    key = get_key()
-    use_sample = st.toggle("시험용 가상 데이터 사용", value=key is None,
-                           help="인증키가 없거나 API 없이 화면을 확인할 때 사용합니다.")
-    if key == PLACEHOLDER:
-        st.error("secrets.toml에 예시 문구가 그대로 있습니다. 실제 인증키로 바꿔 넣으세요.")
-        key = None
-    elif key:
-        st.success("공공데이터포털 인증키 연결됨")
-        st.caption(f"키 확인: {len(key)}자 · {key[:4]}…{key[-4:]} (포털의 키와 앞뒤 4자리가 같은지 확인)")
-    else:
-        st.warning("인증키 없음 → .streamlit/secrets.toml에 DATA_GO_KR_KEY를 넣으세요.")
-    my_region = st.selectbox("우리 기관 지역", REGIONS, index=REGIONS.index("세종"))
-    my_region = None if my_region == "전체" else my_region
-    asker = st.text_input("담당자(문의 작성자)", value="")
-    if use_sample:
-        st.info("지금 화면의 사례는 **시험용 가상 데이터**입니다.")
+# ---------------- 인증키 · 시연 모드 ----------------
+key = get_key()
+if key == PLACEHOLDER:
+    key = None
+# 주소 끝에 ?demo=1 을 붙이면 시험용 가상 데이터로 본다 (발표 중 API가 멈췄을 때 비상용)
+DEMO = str(st.query_params.get("demo", "")).lower() in ("1", "true", "yes")
+use_sample = key is None or DEMO
+if key is None:
+    st.warning("공공데이터포털 인증키가 연결되지 않아 시험용 가상 데이터로 보여드려요.")
+elif DEMO:
+    st.info("시연용 **가상 데이터**로 보는 중이에요. 주소 끝의 `?demo=1`을 지우면 실제 조달 데이터로 돌아가요.")
+
 
 def progress_bar(title: str):
     """조회 진행률 표시. fetch_cases(progress=...)에 넘긴다."""
@@ -219,7 +212,7 @@ if ss.role is None:
     st.stop()
 
 ROLE = ss.role
-for _k in ("kw", "detail", "qtype", "q_region"):      # 다른 화면에 다녀와도 검색어가 남도록
+for _k in ("kw", "detail", "qtype", "q_region", "my_region", "asker"):      # 다른 화면에 다녀와도 검색어가 남도록
     if _k in ss:
         ss[_k] = ss[_k]
 if ss.page not in PAGES[ROLE]:
@@ -838,9 +831,16 @@ if PAGE == "기관 문의":
     if adopted is None:
         need_model()
     else:
-        inst = compare.institutions_for_inquiry(adopted, my_region or None)
         with ui.card("inst"):
-            ui.section("이 제품을 산 기관", f"{len(inst)}")
+            ss.setdefault("my_region", "세종")
+            h1, h2 = st.columns([3, 1.2], vertical_alignment="bottom")
+            with h2:
+                st.selectbox("우리 기관 지역", REGIONS, key="my_region",
+                             help="같은 지역 기관을 목록 위쪽에 보여줘요.")
+            my_region = None if ss.my_region == "전체" else ss.my_region
+            inst = compare.institutions_for_inquiry(adopted, my_region)
+            with h1:
+                ui.section("이 제품을 산 기관", f"{len(inst)}")
             st.caption("납품요구 기록으로 확인되는 건 '구매한 기관'까지예요. 실제 사용 여부는 회신하는 기관이 직접 골라요. "
                        "같은 지역 기관이 위에 와요.")
             if inst.empty:
@@ -851,7 +851,10 @@ if PAGE == "기관 문의":
         if not inst.empty:
             with st.form("ask"):
                 ui.section("사용 경험 묻기")
-                target = st.selectbox("문의할 기관", inst["수요기관"].tolist())
+                f1, f2 = st.columns([2, 1])
+                target = f1.selectbox("문의할 기관", inst["수요기관"].tolist())
+                ss.setdefault("asker", "")
+                f2.text_input("담당자(작성자)", key="asker", placeholder="예: 세종시 회계과 김주무관")
                 topics = st.multiselect("확인하고 싶은 항목", placeholder="골라 주세요 (여러 개 가능)", options=["설치 범위·추가 비용", "고장·A/S 대응", "실사용 만족도",
                                                          "이용자(어린이·고령자 등) 편의", "납기 준수", "교육·운영"])
                 question = st.text_area("질문 내용", placeholder="예: 설치비가 단가에 포함되었는지, 고장 시 대응 기간은 어땠는지 궁금합니다.")
@@ -861,7 +864,7 @@ if PAGE == "기관 문의":
                     else:
                         req_no = inst.loc[inst["수요기관"] == target, "납품요구번호"].iloc[0]
                         full_q = (("[" + ", ".join(topics) + "] ") if topics else "") + question.strip()
-                        store.add_inquiry(quote.model_id, ss.model["물품규격명"], target, req_no, asker, full_q)
+                        store.add_inquiry(quote.model_id, ss.model["물품규격명"], target, req_no, ss.asker, full_q)
                         st.success(f"{target}에 문의를 등록했어요.")
 
         with ui.card("inq"):
