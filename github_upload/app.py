@@ -1039,7 +1039,8 @@ if PAGE == "시장 분석":
             else:
                 band_txt, band_sub = "-", ""
             ui.market_tiles(ui.won_short(mk["시장규모"]), mk["우리점유율"], rank_txt, band_txt, band_sub, mk["신규대상"],
-                            estimated=est5)
+                            estimated=est5,
+                            period=(f"최근 약 {ss.kind_months}개월" if not est5 and ss.get("kind_months") else "1년"))
             if shares is not None and len(shares):
                 with ui.card("shares"):
                     ui.section("점유율 상위 업체")
