@@ -160,17 +160,19 @@ def plain_words(quote_price: float, median: float, n: int, spec_label: str, kind
     diff = quote_price / median - 1
     pct = abs(diff) * 100
     thing = kind or "물품"
+    near = "±" in spec_label            # 범위를 넓혀 비교했으면 '같은'이 아니라 '비슷한'
+    same, same_k = ("비슷한 크기", "유사 규격") if near else ("같은 크기", "동일 규격")
     who = f"{min_insts}개 이상 기관이 구매한" if min_insts > 1 else "구매 실적이 있는"
     if abs(diff) < 0.01:
-        easy = (f"견적 단가({quote_price:,.0f}원)는 {who} 같은 크기 {thing}들의 보통 가격"
+        easy = (f"견적 단가({quote_price:,.0f}원)는 {who} {same} {thing}들의 보통 가격"
                 f"(중앙값 {median:,.0f}원)과 거의 같아요.")
-        memo = f"{who} 동일 규격({spec_label}) {thing} {n}개 모델의 단가 중앙값({median:,.0f}원)과 같은 수준임."
+        memo = f"{who} {same_k}({spec_label}) {thing} {n}개 모델의 단가 중앙값({median:,.0f}원)과 같은 수준임."
     else:
         word = "싸요" if diff < 0 else "비싸요"
         dir_ = "낮은" if diff < 0 else "높은"
-        easy = (f"견적 단가({quote_price:,.0f}원)는 {who} 같은 크기 {thing}들의 보통 가격"
+        easy = (f"견적 단가({quote_price:,.0f}원)는 {who} {same} {thing}들의 보통 가격"
                 f"(중앙값 {median:,.0f}원)보다 약 {pct:.0f}% {word}.")
-        memo = (f"{who} 동일 규격({spec_label}) {thing} {n}개 모델의 단가 중앙값({median:,.0f}원) "
+        memo = (f"{who} {same_k}({spec_label}) {thing} {n}개 모델의 단가 중앙값({median:,.0f}원) "
                 f"대비 약 {pct:.0f}% {dir_} 단가임.")
     if period:
         memo += f" (조달청 나라장터쇼핑몰 납품요구 기록, {period} 기준)"
@@ -182,9 +184,10 @@ def headline(quote_price: float, median: float, n: int, spec_label: str, kind: s
     """히어로 카드용 짧은 두 줄과 기준 문구."""
     diff = quote_price / median - 1
     thing = kind or "물품"
-    line1 = f"같은 크기 {thing} 보통 가격보다"
+    same = "비슷한 크기" if "±" in spec_label else "같은 크기"
+    line1 = f"{same} {thing} 보통 가격보다"
     if abs(diff) < 0.01:
-        line1, line2 = f"같은 크기 {thing} 보통 가격과", "거의 같아요"
+        line1, line2 = f"{same} {thing} 보통 가격과", "거의 같아요"
     else:
         line2 = f"약 {abs(diff) * 100:.0f}% {'싸요' if diff < 0 else '비싸요'}"
     who = f"{min_insts}개 이상 기관이 산" if min_insts > 1 else "구매 실적이 있는"
@@ -205,6 +208,7 @@ def alternatives(df: pd.DataFrame, model_id: str, quote_price: float, tol: float
         info["판정"] = "크기 정보가 없는 물품이라 같은 크기 다른 모델과는 비교할 수 없어요"
         return pd.DataFrame(), info
     info["규격"] = sp["label"]
+    lab = sp["label"] + (f" ±{tol:.0%}" if tol else "")   # 범위를 넓혔으면 문구에도 그대로 적는다
 
     kept, _ = latest_revision(df)
     kept = kept[(kept["수량"] > 0) & (kept["단가"] > 0)]
@@ -245,12 +249,12 @@ def alternatives(df: pd.DataFrame, model_id: str, quote_price: float, tol: float
         cheaper = (others["대표단가"] < quote_price).sum()
         info["대안중앙값"] = others["대표단가"].median()
         cond = f", {min_insts}개 이상 기관이 구매" if min_insts > 1 else ""
-        info["판정"] = (f"같은 규격({sp['label']}{cond}) 다른 모델 {len(others)}개 중 {cheaper}개가 견적보다 낮은 단가 "
+        info["판정"] = (f"같은 규격({lab}{cond}) 다른 모델 {len(others)}개 중 {cheaper}개가 견적보다 낮은 단가 "
                         f"(대안 모델 중앙값 {info['대안중앙값']:,.0f}원)")
         info["쉬운설명"], info["품의문구"] = plain_words(
-            quote_price, info["대안중앙값"], len(others), sp["label"], b["세부품명"], min_insts, period)
+            quote_price, info["대안중앙값"], len(others), lab, b["세부품명"], min_insts, period)
         info["헤드1"], info["헤드2"], info["기준"] = headline(
-            quote_price, info["대안중앙값"], len(others), sp["label"], b["세부품명"], min_insts)
+            quote_price, info["대안중앙값"], len(others), lab, b["세부품명"], min_insts)
         sel = g[g["선택모델"] != ""]
         if not sel.empty:
             k = int((others["대표단가"] < sel["대표단가"].iloc[0]).sum())
