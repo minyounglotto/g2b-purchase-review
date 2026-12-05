@@ -206,7 +206,7 @@ def alternatives(df: pd.DataFrame, model_id: str, quote_price: float, tol: float
     ids = [r.물품식별번호 for r in names.itertuples() if _same_spec(sp, spec_of(r.물품규격명), tol)]
     cand = same_kind[same_kind["물품식별번호"].isin(ids)]
     if cand.empty:
-        info["판정"] = "같은 규격의 다른 모델 없음"
+        info["판정"] = f"구매 기록에 같은 크기({sp['label']})의 다른 모델이 없어요."
         return pd.DataFrame(), info
 
     g = cand.groupby("물품식별번호").agg(
@@ -228,8 +228,12 @@ def alternatives(df: pd.DataFrame, model_id: str, quote_price: float, tol: float
     others = g[g["선택모델"] == ""]
     info["모델수"] = len(g)
     info["대안수"] = len(others)
-    if len(others) == 0:
-        info["판정"] = "같은 규격의 다른 모델 없음"
+    hidden = info["전체모델수"] - 1 - len(others)
+    if len(others) == 0 and hidden > 0:
+        info["판정"] = (f"같은 크기({sp['label']}) 다른 모델이 {hidden}개 있지만 모두 {min_insts}곳보다 적은 기관이 산 "
+                        f"제품이라 비교에서 뺐어요. '최소 구매기관 수'를 낮추면 볼 수 있어요.")
+    elif len(others) == 0:
+        info["판정"] = f"구매 기록에 같은 크기({sp['label']})의 다른 모델이 없어요."
     else:
         cheaper = (others["대표단가"] < quote_price).sum()
         info["대안중앙값"] = others["대표단가"].median()
@@ -408,3 +412,23 @@ def detail_filter(df: pd.DataFrame, text: str) -> tuple[pd.DataFrame, str]:
     norm = lambda s: s.astype(str).str.replace(" ", "", regex=False).str.lower()
     key = t.replace(" ", "").lower()
     return df[norm(df["물품규격명"]).str.contains(key, regex=False, na=False)], f"'{t}' 포함"
+
+
+# ---------------- 검색 결과 정리 ----------------
+def keep_relevant(df: pd.DataFrame, query_type: str, word: str) -> pd.DataFrame:
+    """품명·세부품명 검색에서 검색어와 상관없는 결과를 뺀다.
+
+    조달청 API는 이름 일부만 맞아도 돌려줘서, '복합기'를 찾으면 '융복합기둥'·'융복합동력계' 같은
+    물품까지 섞여 온다. 품명이나 세부품명에 검색어가 실제로 들어간 기록만 남긴다
+    (앞에 붙은 '융복합'은 떼고 본다)."""
+    if df is None or df.empty or query_type not in ("품명", "세부품명"):
+        return df
+    w = (word or "").replace(" ", "")
+    if not w:
+        return df
+    strip = (lambda s: s) if w.startswith("융") else (lambda s: s.removeprefix("융복합"))
+    names = lambda c: df[c].fillna("").astype(str).str.replace(" ", "", regex=False).map(strip) if c in df else pd.Series("", index=df.index)
+    ok = names("품명").str.contains(w, regex=False) | names("세부품명").str.contains(w, regex=False)
+    out = df[ok]
+    out.attrs.update(df.attrs)
+    return out
