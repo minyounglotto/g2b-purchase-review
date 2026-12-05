@@ -79,6 +79,15 @@ def progress_bar(title: str):
     return bar, cb
 
 
+def kind_loaded_text(kind: str) -> str:
+    """'1년 치 불러오기' 뒤에 보여 줄 안내 (너무 많아 일부만 받았으면 그렇다고 알린다)."""
+    rows = ss.get("kind_rows", 0)
+    if ss.get("kind_months"):
+        return (f"'{kind}' 구매 기록이 아주 많아 최근 약 {ss.kind_months}개월 치 {rows:,}건까지 반영했어요. "
+                f"(한 번에 받을 수 있는 최대 건수) 그 이전 기록은 비교에 들어가지 않았어요.")
+    return f"'{kind}' 1년 치 구매 기록 {rows:,}건을 반영했어요."
+
+
 def load_kind(m: dict, kind: str):
     """세부품명 1년 치 구매 기록을 불러와 검색 결과에 합친다 (견적 비교·시장 분석 공용)."""
     try:
@@ -94,6 +103,11 @@ def load_kind(m: dict, kind: str):
             ["납품요구번호", "물품식별번호", "변경차수"], ignore_index=True)
         ss.kind_loaded = (m["물품식별번호"], kind)
         ss.kind_rows = len(extra)
+        ss.kind_months = None
+        if extra.attrs.get("truncated") and not extra.empty:   # 너무 많아 최근 기록부터 잘라 받은 경우
+            first = pd.to_datetime(extra["납품요구일자"], errors="coerce").min()
+            if pd.notna(first):
+                ss.kind_months = max(1, round((pd.Timestamp(end) - first).days / 30))
         st.rerun()
     except g2b_api.ApiError as e:
         st.error(f"불러오기 실패: {e}")
@@ -212,7 +226,7 @@ if ss.role is None:
     st.stop()
 
 ROLE = ss.role
-for _k in ("kw", "detail", "qtype", "q_region", "my_region", "asker"):      # 다른 화면에 다녀와도 검색어가 남도록
+for _k in ("kw", "detail", "qtype", "q_region", "my_region", "asker", "tol_w", "tol5_w"):      # 다른 화면에 다녀와도 검색어가 남도록
     if _k in ss:
         ss[_k] = ss[_k]
 if ss.page not in PAGES[ROLE]:
@@ -279,7 +293,9 @@ def need_model():
 
 NUM = st.column_config.NumberColumn
 DAY = st.column_config.DateColumn
-CHIPS = ["책상", "의자", "전자칠판", "공기청정기", "모니터", "복합기"]
+# 자주 찾는 물품: 실제 조달 데이터에서 결과가 잘 나오는 것만 (공개 주소에서 확인함)
+CHIPS_LIVE = ["책상", "의자", "공기청정기", "모니터", "노트북컴퓨터", "옥외용벤치"]
+CHIPS_DEMO = ["전자칠판", "공기청정기"]   # 시연용 가상 데이터에 들어 있는 물품
 
 
 def _chip_pick():
@@ -390,12 +406,14 @@ def model_flags(cases: pd.DataFrame) -> pd.DataFrame:
 # ---------------- ① 물품 찾기 ----------------
 if PAGE == "물품 찾기":
     ss.setdefault("kw", "")
+    # 견적 비교·시장 분석에서 1년 치를 더 불러와도, 이 화면은 검색한 결과 그대로 보여준다
+    SV = ss.get("search_view") if ss.get("search_view") is not None else ss.cases
     with ui.card("home"):
         ui.home_intro(ROLE)
         with st.container(key="searchrow"):
             c1, c2, c3, c4 = st.columns([1.15, 2, 2, 0.85], vertical_alignment="bottom", gap="medium")
         qtype = c1.selectbox("검색 기준", list(g2b_api.QUERY_TYPES), key="qtype")
-        keyword = c2.text_input("검색어", key="kw", placeholder="예: 책상, 전자칠판, 모델명")
+        keyword = c2.text_input("검색어", key="kw", placeholder="예: 책상, 공기청정기, 모델명")
         detail = c3.text_input("상세 조건 (선택)", key="detail", placeholder="예: 1600×800, 0.7mm, A4",
                                help="크기·굵기·색상처럼 규격에 들어간 말로 결과를 좁혀요. "
                                     "1600x800, 160×80cm처럼 적어도 같은 크기로 알아들어요.")
@@ -411,13 +429,15 @@ if PAGE == "물품 찾기":
                 st.pills("조달청 정식 이름으로 찾기", list(labels), key=f"sugg_{word}", on_change=_sugg_pick,
                          format_func=lambda k: f'{labels[k]["이름"]}' + (" · 세부품명" if labels[k]["구분"] == "세부품명" else ""))
                 st.caption("조달청 물품목록에 등록된 이름이에요. 이름이 정확해야 구매 기록이 나와요. 누르면 바로 검색해요.")
-        flags = model_flags(ss.cases)
-        n_cond = {c: int(flags[c].sum()) for c in COND} if ss.cases is not None else {}
+        flags = model_flags(SV)
+        n_cond = {c: int(flags[c].sum()) for c in COND} if SV is not None else {}
         st.pills("구매 조건 (여러 개 선택 가능)", COND, selection_mode="multi", key="cond",
                  format_func=lambda c: f"{c} {n_cond[c]:,}" if c in n_cond else c,
                  help="검색 결과에서 고른 조건에 모두 해당하는 모델만 보여줘요. 숫자는 지금 검색 결과에서 해당하는 모델 수예요. "
                       "혁신제품은 조달청 혁신장터 지정 정보(지금 유효한 지정) 기준이에요.")
-        st.pills("자주 찾는 물품", CHIPS, key="chip", on_change=_chip_pick)
+        st.pills("자주 찾는 물품", CHIPS_DEMO if use_sample else CHIPS_LIVE, key="chip", on_change=_chip_pick)
+        if use_sample:
+            st.caption("시연용 가상 데이터에는 전자칠판 · 공기청정기 기록만 들어 있어요.")
         today = date.today()
         ss.setdefault("q_period", (today - timedelta(days=365), today - timedelta(days=1)))
 
@@ -448,23 +468,45 @@ if PAGE == "물품 찾기":
                 try:
                     msg = ("상세 조건으로 거르기 위해 1년 치를 불러오는 중" if wide
                            else "조달청 데이터를 가져오는 중")
+                    w = ss.kw.strip()
+                    used_q = qtype
                     if use_sample:
                         df = g2b_api.load_sample(str(SAMPLE_PATH))
                         col = {"품명": "품명", "세부품명": "세부품명", "물품규격명(모델)": "물품규격명",
                                "물품식별번호": "물품식별번호"}[qtype]
-                        df = df[df[col].astype(str).str.contains(ss.kw.strip(), na=False)]
+                        df = df[df[col].astype(str).str.contains(w, na=False, regex=False)]
                         if region_filter:
                             df = df[df["수요기관지역"].fillna("").str.startswith(region_filter)]
                     else:
-                        bar, cb = progress_bar(msg)
-                        # 변경 이력까지 받아 와서 앱에서 최종 차수만 남긴다 (제외 사유를 보여주기 위해)
-                        df = g2b_api.fetch_cases(key, qtype, ss.kw.strip(), start, end, region=region_filter,
-                                                 final_only=False, max_rows=30000 if wide else 3000, progress=cb)
-                        bar.empty()
+                        # 품명에 없는 이름(예: 전자칠판은 세부품명)이면 세부품명 → 모델 이름 순으로 다시 찾는다
+                        plan = {"품명": ["품명", "세부품명", "물품규격명(모델)"],
+                                "세부품명": ["세부품명", "물품규격명(모델)"]}.get(qtype, [qtype])
+                        df = None
+                        for qi, qt in enumerate(plan):
+                            bar, cb = progress_bar(msg if qi == 0 else f"'{w}'을(를) 다른 기준으로 다시 찾는 중")
+                            # 변경 이력까지 받아 와서 앱에서 최종 차수만 남긴다 (제외 사유를 보여주기 위해)
+                            got = g2b_api.fetch_cases(key, qt, w, start, end, region=region_filter, final_only=False,
+                                                      max_rows=30000 if wide and qt in ("품명", "세부품명") else 3000,
+                                                      progress=cb)
+                            bar.empty()
+                            got = compare.keep_relevant(got, qt, w)   # '복합기' → '융복합기둥' 같은 결과 빼기
+                            if df is None or not got.empty:
+                                df, used_q = got, qt
+                            if not got.empty:
+                                break
+                    if used_q == qtype or df.empty:
+                        ss.search_note = None
+                    elif used_q == "세부품명":
+                        ss.search_note = (f"'{w}'은(는) 조달청 분류에서 품명이 아니라 세부품명이라, "
+                                          f"세부품명으로 찾았어요.")
+                    else:
+                        ss.search_note = (f"'{w}'이라는 품명·세부품명은 조달청 분류에 없어서, "
+                                          f"모델 이름(물품규격명)에 '{w}'이 들어간 물품으로 찾았어요.")
                     attrs = dict(df.attrs)
                     df, ss.detail_label = compare.detail_filter(df, detail)
                     df.attrs.update(attrs)
                     ss.cases, ss.model, ss.picked = df, None, None
+                    ss.search_view = df          # 물품 찾기 화면은 검색한 결과 그대로 보여준다
                     ss.search_no += 1
                     ss.period = f"{start:%Y-%m-%d} ~ {end:%Y-%m-%d}"
                     ss.just_searched = True
@@ -476,9 +518,9 @@ if PAGE == "물품 찾기":
     if ss.pop("just_searched", False):
         st.rerun()   # 구매 조건 버튼의 개수를 새 결과로 다시 그린다
 
-    if ss.cases is not None:
-        flags = model_flags(ss.cases)
-        overview = compare.models_overview(ss.cases)
+    if SV is not None:
+        flags = model_flags(SV)
+        overview = compare.models_overview(SV)
         conds = ss.get("cond") or []
         total_models = len(overview)
         if not overview.empty:
@@ -495,14 +537,16 @@ if PAGE == "물품 찾기":
             cap = []
             if conds:
                 cap.append("구매 조건: " + " + ".join(conds))
+            if ss.get("search_note"):
+                cap.append(ss.search_note)
             if ss.get("detail_label"):
                 cap.append(f"상세 조건: {ss.detail_label}")
-            if ss.cases.attrs.get("cached"):
+            if SV.attrs.get("cached"):
                 cap.append("오늘 이미 조회한 결과라 바로 불러왔어요")
-            if ss.cases.attrs.get("truncated"):
+            if SV.attrs.get("truncated"):
                 tip = ("조회 기간을 줄이거나 모델명으로 좁혀 보세요." if ss.get("detail_label")
                        else "모델명이나 상세 조건으로 좁혀 보세요.")
-                cap.append(f"결과가 많아 최근 사례부터 {ss.cases.attrs.get('fetched', len(ss.cases)):,}건까지만 가져왔어요. {tip}")
+                cap.append(f"결과가 많아 최근 사례부터 {SV.attrs.get('fetched', len(SV)):,}건까지만 가져왔어요. {tip}")
             if cap:
                 st.caption(" · ".join(cap))
             flt = st.text_input("결과 안에서 찾기", placeholder="업체명·모델명·규격 (예: 코아스, 1600×800)")
@@ -512,10 +556,11 @@ if PAGE == "물품 찾기":
                                     ].reset_index(drop=True)
             if overview.empty:
                 st.info("고른 구매 조건에 맞는 모델이 없어요. 구매 조건을 줄이거나 검색어를 바꿔 보세요." if conds else
+                        "시연용 가상 데이터에는 전자칠판 · 공기청정기 기록만 있어요. 둘 중 하나로 찾아보세요." if use_sample else
                         "조건에 맞는 구매 사례가 없어요. 검색어나 상세 조건, 기간을 바꿔 보세요.")
             else:
                 sel_ids = overview["물품식별번호"].astype(str)
-                cs = ss.cases[ss.cases["물품식별번호"].astype(str).isin(set(sel_ids))]
+                cs = SV[SV["물품식별번호"].astype(str).isin(set(sel_ids))]
                 prices = pd.to_numeric(cs["단가"], errors="coerce").dropna()
                 lo, hi = (prices.quantile(0.1), prices.quantile(0.9)) if not prices.empty else (0, 0)
                 fls = flags[flags["물품식별번호"].isin(set(sel_ids))]
@@ -654,7 +699,16 @@ if PAGE == "견적 비교":
             kind = kind_of(m)
             ctl = st.container()
             f1, f2, f3, f4 = st.columns([1.2, 1, 1.3, 1.6], gap="medium")
-            tol = f1.select_slider("규격 허용 오차", options=[0.0, 0.05, 0.10], value=0.0,
+            # 의자처럼 모델마다 크기가 조금씩 다른 물품은 '같은 크기'로는 대안이 안 나온다 → 자동으로 넓힌다
+            tkey = (str(m["물품식별번호"]), len(ss.cases))
+            if ss.get("tol_auto_key") != tkey:
+                best = 0.0
+                for tv in (0.0, 0.05, 0.10):
+                    if compare.alternatives(ss.cases, str(m["물품식별번호"]), 1.0, tv, 3)[1].get("대안수", 0) > 0:
+                        best = tv
+                        break
+                ss.tol_w, ss.tol_auto, ss.tol_auto_key = best, best, tkey
+            tol = f1.select_slider("규격 허용 오차", options=[0.0, 0.05, 0.10], key="tol_w",
                                    format_func=lambda v: "같은 크기" if v == 0 else f"±{v:.0%}")
             min_insts = f2.number_input("최소 구매기관 수", min_value=1, value=3,
                                         help="이 수보다 적은 기관이 산 모델은 근거가 약해 숨겨요.")
@@ -674,6 +728,9 @@ if PAGE == "견적 비교":
 
             with ctl:
                 ui.section("같은 크기 다른 모델", f"{max(len(alts) - 1, 0):,}" if not alts.empty else None)
+                if ss.get("tol_auto") and tol == ss.tol_auto:
+                    st.caption(f"크기가 완전히 같은 제품이 없어 ±{tol:.0%} 범위까지 넓혀 비교했어요. "
+                               "아래 '규격 허용 오차'에서 바꿀 수 있어요.")
                 if kind and ss.get("kind_loaded") != (m["물품식별번호"], kind):
                     c1, c2 = st.columns([3, 1.2])
                     c1.caption(f"물품 찾기의 검색 결과는 일부만 담고 있어 대안이 빠져 있을 수 있어요. "
@@ -681,7 +738,7 @@ if PAGE == "견적 비교":
                     if c2.button(f"'{kind}' 1년 치 불러오기", width="stretch"):
                         load_kind(m, kind)
                 elif kind:
-                    st.caption(f"'{kind}' 1년 치 구매 기록 {ss.get('kind_rows', 0):,}건을 반영했어요.")
+                    st.caption(kind_loaded_text(kind))
 
             with cheap_box:
                 if has_quote and not alts_full.empty:
@@ -934,8 +991,21 @@ if PAGE == "시장 분석":
                            f"아래 숫자는 추정치예요. 제대로 보려면 '{kind5}' 1년 치 기록을 불러오세요.")
                 if c2.button(f"'{kind5}' 1년 치 불러오기", key="load_kind_5", width="stretch", type="primary"):
                     load_kind(m, kind5)
-            tol5 = st.select_slider("규격 허용 오차 ", options=[0.0, 0.05, 0.10], value=0.0,
+            elif kind5:
+                st.caption(kind_loaded_text(kind5))
+            tkey5 = (str(m["물품식별번호"]), len(ss.cases))
+            if ss.get("tol5_auto_key") != tkey5:   # 같은 크기 업체가 3곳 미만이면 범위를 자동으로 넓힌다
+                best5 = 0.0
+                for tv in (0.0, 0.05, 0.10):
+                    sh = compare.market_targets(ss.cases, str(m["물품식별번호"]), tv)[2].get("업체점유")
+                    if sh is not None and len(sh) >= 3:
+                        best5 = tv
+                        break
+                ss.tol5_w, ss.tol5_auto, ss.tol5_auto_key = best5, best5, tkey5
+            tol5 = st.select_slider("규격 허용 오차 ", options=[0.0, 0.05, 0.10], key="tol5_w",
                                     format_func=lambda v: "같은 크기" if v == 0 else f"±{v:.0%}")
+            if ss.get("tol5_auto") and tol5 == ss.tol5_auto:
+                st.caption(f"크기가 완전히 같은 제품을 파는 업체가 적어 ±{tol5:.0%} 범위까지 넓혀 계산했어요.")
         targets, region, mk = compare.market_targets(ss.cases, str(m["물품식별번호"]), tol5)
         if targets.empty:
             st.info("규격명에서 크기를 찾지 못했거나 같은 규격 구매 기록이 없어요.")
@@ -1016,6 +1086,7 @@ if PAGE == "시장 분석":
                 with pd.ExcelWriter(buf, engine="openpyxl") as xw:
                     targets.to_excel(xw, sheet_name="영업대상기관", index=False)
                     region.reset_index().to_excel(xw, sheet_name="지역별수요", index=False)
+                    report.tidy_book(xw.book)
                 c2.download_button("엑셀로 받기", buf.getvalue(), width="stretch",
                                    file_name=f"영업대상_{m['물품식별번호']}_{date.today():%Y%m%d}.xlsx",
                                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
@@ -1048,7 +1119,9 @@ def bf_specs_cached(_key: str, word: str, days: int):
 
 
 if PAGE == "사전규격":
-    default_word = (kind_of(ss.model) if ss.model else None) or ss.get("kw", "").strip()
+    # 사전규격 사업명은 '의자 구입'처럼 넓은 이름으로 적혀서, 세부품명(작업용의자)보다 검색어(의자)가 잘 맞는다
+    _kw0, _kind0 = ss.get("kw", "").strip(), (kind_of(ss.model) if ss.model else None)
+    default_word = _kw0 if (_kw0 and (not _kind0 or _kw0 in _kind0)) else (_kind0 or _kw0)
     with ui.card("bf_head"):
         if ROLE == "biz":
             ui.hero("입찰 전에 먼저 보기", "곧 사려는 기관을", "미리 찾아요",
@@ -1060,7 +1133,7 @@ if PAGE == "사전규격":
                     "규격서와 배정예산을 참고해 우리 규격서와 예산을 잡을 수 있어요.")
         b1, b2, b3 = st.columns([2.4, 1.2, 0.8], vertical_alignment="bottom", gap="medium")
         bf_word = b1.text_input("찾을 물품", value=default_word or "", key=f"bf_word_{default_word}",
-                                placeholder="예: 책상, 전자칠판")
+                                placeholder="예: 책상, 의자, 공기청정기")
         bf_days = b2.selectbox("공개 기간", [30, 60, 90], index=2, format_func=lambda d: f"최근 {d}일")
         b3.button("찾기", type="primary", width="stretch", key="bf_go")
     if not key or use_sample:
@@ -1118,7 +1191,9 @@ if PAGE == "사전규격":
                 st.caption("사업명에 검색어가 들어간 물품 사전규격이에요. '규격서 열기'를 누르면 나라장터 규격서 파일을 받아요. "
                            "입찰공고번호가 있으면 이미 입찰공고가 나온 건이에요.")
                 buf = io.BytesIO()
-                bf.to_excel(buf, sheet_name="사전규격", index=False)
+                with pd.ExcelWriter(buf, engine="openpyxl") as xw:
+                    bf.to_excel(xw, sheet_name="사전규격", index=False)
+                    report.tidy_book(xw.book)
                 st.download_button("엑셀로 받기", buf.getvalue(), file_name=f"사전규격_{bf_word.strip()}_{date.today():%Y%m%d}.xlsx",
                                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     ui.footnote("데이터: 조달청 나라장터 사전규격정보서비스 (공공데이터포털 API). 사전규격 내용은 입찰공고 때 바뀔 수 있어요.")
