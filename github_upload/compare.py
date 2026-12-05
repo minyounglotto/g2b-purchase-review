@@ -421,14 +421,21 @@ def keep_relevant(df: pd.DataFrame, query_type: str, word: str) -> pd.DataFrame:
     조달청 API는 이름 일부만 맞아도 돌려줘서, '복합기'를 찾으면 '융복합기둥'·'융복합동력계' 같은
     물품까지 섞여 온다. 품명이나 세부품명에 검색어가 실제로 들어간 기록만 남긴다
     (앞에 붙은 '융복합'은 떼고 본다)."""
-    if df is None or df.empty or query_type not in ("품명", "세부품명"):
+    if df is None or df.empty:
         return df
     w = (word or "").replace(" ", "")
     if not w:
         return df
     strip = (lambda s: s) if w.startswith("융") else (lambda s: s.removeprefix("융복합"))
     names = lambda c: df[c].fillna("").astype(str).str.replace(" ", "", regex=False).map(strip) if c in df else pd.Series("", index=df.index)
-    ok = names("품명").str.contains(w, regex=False) | names("세부품명").str.contains(w, regex=False)
+    if query_type in ("품명", "세부품명"):
+        ok = names("품명").str.contains(w, regex=False) | names("세부품명").str.contains(w, regex=False)
+    elif query_type == "물품규격명(모델)" and not re.search(r"[0-9A-Za-z]", w):
+        # 모델 이름 검색으로 넘어온 한글 낱말: 규격명 맨 앞의 물품 이름에 그 말이 있어야 한다
+        first = df["물품규격명"].fillna("").astype(str).str.split(",").str[0].str.replace(" ", "", regex=False).map(strip)
+        ok = first.str.contains(w, regex=False)
+    else:
+        return df
     out = df[ok]
     out.attrs.update(df.attrs)
     return out
