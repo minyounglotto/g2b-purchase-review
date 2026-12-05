@@ -296,6 +296,9 @@ DAY = st.column_config.DateColumn
 # 자주 찾는 물품: 실제 조달 데이터에서 결과가 잘 나오는 것만 (공개 주소에서 확인함)
 CHIPS_LIVE = ["책상", "의자", "공기청정기", "모니터", "노트북컴퓨터", "옥외용벤치"]
 CHIPS_DEMO = ["전자칠판", "공기청정기"]   # 시연용 가상 데이터에 들어 있는 물품
+# 흔히 부르는 이름 → 조달청 정식 품명 (예: 복합기는 조달청에서 '다기능복사기')
+ALIASES = {"복합기": "다기능복사기", "에어컨": "냉난방기", "노트북": "노트북컴퓨터", "태블릿": "태블릿컴퓨터",
+           "태블릿PC": "태블릿컴퓨터", "프로젝터": "비디오프로젝터", "빔프로젝터": "비디오프로젝터"}
 
 
 def _chip_pick():
@@ -355,6 +358,7 @@ def typed_word() -> str:
 
 @st.cache_data(ttl=86400, show_spinner=False)
 def name_suggestions(_key: str, word: str):
+    # (2026-12-05) '융복합기둥' 같은 엉뚱한 이름을 거르는 새 규칙으로 다시 받는다
     return extra_api.suggest_names(_key, word)
 
 
@@ -421,6 +425,9 @@ if PAGE == "물품 찾기":
         word = typed_word()
         if word and key and not use_sample and ss.get("qtype", "품명") in ("품명", "세부품명"):
             sugg = name_suggestions(key, word)
+            if ALIASES.get(word.replace(" ", "")):   # 흔히 부르는 이름이면 조달청 정식 이름을 맨 앞에
+                al = ALIASES[word.replace(" ", "")]
+                sugg = [{"구분": "품명", "이름": al, "번호": "", "설명": ""}] + [o for o in sugg if o["이름"] != al]
             exact = any(o["이름"] == word for o in sugg)
             if sugg and not (exact and len(sugg) == 1):
                 ui.gap(8)
@@ -470,6 +477,9 @@ if PAGE == "물품 찾기":
                            else "조달청 데이터를 가져오는 중")
                     w = ss.kw.strip()
                     used_q = qtype
+                    alias = ALIASES.get(w.replace(" ", "")) if qtype in ("품명", "세부품명") and not use_sample else None
+                    if alias:
+                        w = alias
                     if use_sample:
                         df = g2b_api.load_sample(str(SAMPLE_PATH))
                         col = {"품명": "품명", "세부품명": "세부품명", "물품규격명(모델)": "물품규격명",
@@ -489,12 +499,16 @@ if PAGE == "물품 찾기":
                                                       max_rows=30000 if wide and qt in ("품명", "세부품명") else 3000,
                                                       progress=cb)
                             bar.empty()
-                            got = compare.keep_relevant(got, qt, w)   # '복합기' → '융복합기둥' 같은 결과 빼기
+                            if qt != "물품규격명(모델)" or qi > 0:   # '복합기' → '융복합기둥' 같은 결과 빼기
+                                got = compare.keep_relevant(got, qt, w)
                             if df is None or not got.empty:
                                 df, used_q = got, qt
                             if not got.empty:
                                 break
-                    if used_q == qtype or df.empty:
+                    if alias and not df.empty:
+                        ss.search_note = (f"'{ss.kw.strip()}'은(는) 조달청에서 '{alias}'라는 이름으로 분류돼 있어, "
+                                          f"그 이름으로 찾았어요.")
+                    elif used_q == qtype or df.empty:
                         ss.search_note = None
                     elif used_q == "세부품명":
                         ss.search_note = (f"'{w}'은(는) 조달청 분류에서 품명이 아니라 세부품명이라, "
