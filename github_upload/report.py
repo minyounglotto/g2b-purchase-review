@@ -14,6 +14,27 @@ EXCL_COLS = ["제외사유", "납품요구일자", "수요기관", "수량", "�
              "납품요구번호", "변경차수"]
 
 
+MONEY_COLS = {"대표단가", "최저단가", "최고단가", "단가", "금액", "수량", "구매수량", "구매금액", "배정예산"}
+PCT_COLS = {"견적대비", "할인율", "점유율"}
+
+
+def tidy_book(book) -> None:
+    """엑셀 보기 좋게: 머리줄 굵게·색, 칸 너비, 금액은 천 단위 쉼표, 비율은 퍼센트."""
+    for ws in book.worksheets:
+        for cell in ws[1]:
+            cell.font = Font(bold=True)
+            cell.fill = PatternFill("solid", fgColor="DDEBF7")
+        for i, col in enumerate(ws.columns, 1):
+            width = max(len(str(c.value or "")) for c in col)
+            ws.column_dimensions[get_column_letter(i)].width = min(max(10, width * 1.6), 70)
+        for head in ws[1]:
+            f = "0.0%" if head.value in PCT_COLS else "#,##0" if head.value in MONEY_COLS else None
+            if f:
+                for (c,) in ws.iter_rows(min_row=2, min_col=head.column, max_col=head.column):
+                    if isinstance(c.value, (int, float)):
+                        c.number_format = f
+
+
 def build_report(model: dict, quote, summary: dict, adopted: pd.DataFrame, excluded: pd.DataFrame,
                  inquiries: pd.DataFrame, opinion: str, period: str,
                  alts: pd.DataFrame | None = None, alt_info: dict | None = None) -> bytes:
@@ -48,13 +69,7 @@ def build_report(model: dict, quote, summary: dict, adopted: pd.DataFrame, exclu
         adopted.reindex(columns=ADOPT_COLS).to_excel(xw, sheet_name="채택사례", index=False)
         excluded.reindex(columns=EXCL_COLS).to_excel(xw, sheet_name="제외사례", index=False)
         inquiries.to_excel(xw, sheet_name="기관문의", index=False)
-        for ws in xw.book.worksheets:
-            for cell in ws[1]:
-                cell.font = Font(bold=True)
-                cell.fill = PatternFill("solid", fgColor="DDEBF7")
-            for i, col in enumerate(ws.columns, 1):
-                width = max(len(str(c.value or "")) for c in col)
-                ws.column_dimensions[get_column_letter(i)].width = min(max(10, width * 1.6), 70)
+        tidy_book(xw.book)
         ws = xw.book["검토요약"]
         for row in ws.iter_rows(min_row=2):
             row[1].alignment = Alignment(wrap_text=True, vertical="top")
