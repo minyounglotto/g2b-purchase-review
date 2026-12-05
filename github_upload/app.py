@@ -294,7 +294,8 @@ def need_model():
 NUM = st.column_config.NumberColumn
 DAY = st.column_config.DateColumn
 # 자주 찾는 물품: 실제 조달 데이터에서 결과가 잘 나오는 것만 (공개 주소에서 확인함)
-CHIPS_LIVE = ["책상", "의자", "공기청정기", "모니터", "노트북컴퓨터", "옥외용벤치"]
+CHIPS_LIVE = ["책상", "의자", "공기청정기", "모니터", "옥외용벤치", "칠판"]
+CHIP_QTYPE = {"칠판": "세부품명"}   # 품명이 아니라 세부품명으로 찾아야 하는 것
 CHIPS_DEMO = ["전자칠판", "공기청정기"]   # 시연용 가상 데이터에 들어 있는 물품
 # 흔히 부르는 이름 → 조달청 정식 품명 (예: 복합기는 조달청에서 '다기능복사기')
 ALIASES = {"복합기": "다기능복사기", "에어컨": "냉난방기", "노트북": "노트북컴퓨터", "태블릿": "태블릿컴퓨터",
@@ -305,6 +306,7 @@ def _chip_pick():
     """자주 찾는 물품을 누르면 검색어를 채우고 바로 검색한다."""
     if ss.get("chip"):
         ss.kw = ss.chip
+        ss.qtype = CHIP_QTYPE.get(ss.chip, "품명")
         ss.do_search = True
         ss.chip = None
 
