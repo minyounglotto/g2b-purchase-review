@@ -113,6 +113,7 @@ import re
 
 _DIM = re.compile(r"(\d+(?:\.\d+)?)\s*[×xX*]\s*(\d+(?:\.\d+)?)(?:\s*[×xX*]\s*(\d+(?:\.\d+)?))?\s*(mm|cm|m)?")
 _INCH = re.compile(r"(\d+(?:\.\d+)?)\s*(?:인치|\")")
+_AREA = re.compile(r"(\d+(?:\.\d+)?)\s*(?:㎡|m²|m2)")   # 공기청정기 사용 면적 등
 
 
 def spec_of(name: str) -> dict | None:
@@ -127,6 +128,10 @@ def spec_of(name: str) -> dict | None:
     if m:
         v = float(m.group(1))
         return {"type": "inch", "a": v, "b": None, "label": f"{v:g}인치"}
+    m = _AREA.search(s)
+    if m:
+        v = float(m.group(1))
+        return {"type": "area", "a": v, "b": None, "label": f"{v:g}㎡"}
     return None
 
 
@@ -135,14 +140,16 @@ def spec_keyword(name: str) -> str | None:
     sp = spec_of(name)
     if not sp:
         return None
-    return f"{sp['a']:g}×{sp['b']:g}" if sp["type"] == "mm" else f"{sp['a']:g}인치"
+    if sp["type"] == "mm":
+        return f"{sp['a']:g}×{sp['b']:g}"
+    return f"{sp['a']:g}인치" if sp["type"] == "inch" else f"{sp['a']:g}㎡"
 
 
 def _same_spec(s1: dict | None, s2: dict | None, tol: float) -> bool:
     if not s1 or not s2 or s1["type"] != s2["type"]:
         return False
     close = lambda x, y: abs(x - y) <= tol * max(x, y)
-    if s1["type"] == "inch":
+    if s1["type"] in ("inch", "area"):
         return close(s1["a"], s2["a"])
     return close(s1["a"], s2["a"]) and close(s1["b"], s2["b"])
 
